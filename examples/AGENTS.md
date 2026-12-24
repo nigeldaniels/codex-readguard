@@ -18,7 +18,11 @@
   unread files, start at zero. A check receipt alone does not grant read credit.
 - Use the bounded reader and per-target context declaration described in
   `.codex/README.md`: `python3 .codex/guard.py read PATH --offset OFFSET`, follow every
-  `next_offset`, then `python3 .codex/guard.py context PATH --related FILE ...
+  `next_offset` and return the full output to the model. End the read batch.
+  A `pending` status means all chunks arrived and a later model request must
+  complete. Retry in a new tool call. If still pending, check `PreModelRequest`
+  and `PostModelRequest` in `/hooks`. Once complete, declare each target with
+  `python3 .codex/guard.py context PATH --related FILE ...
   --reason 'Explain why these files cover the change'`. Include all relevant
   files, not just the minimum one accepted by the hook.
 - The purpose is "look before you leap": understand the existing code before

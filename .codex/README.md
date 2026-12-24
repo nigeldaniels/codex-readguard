@@ -14,6 +14,11 @@ New or changed hook definitions are skipped until trusted; adding these files
 does not by itself activate enforcement in an already-running conversation.
 Do not use a hook-trust bypass flag to enable the project policy.
 
+Review all seven hooks, including `PreModelRequest` and `PostModelRequest`.
+Both must run synchronously. If either is missing, disabled or unsupported,
+the pre-tool check will keep new reads pending. Upgrading from the old cache
+requires a fresh read of each file.
+
 See the [official hook documentation](https://learn.chatgpt.com/docs/hooks) for
 trust review, tool coverage, and runtime limitations.
 
@@ -26,11 +31,15 @@ trust review, tool coverage, and runtime limitations.
    in the review, even when only one will be edited.
 2. Check every existing target and related file with `check PATH` before repeating
    a read. A hook status of `complete` means this exact version was already fully
-   read in the current context. Otherwise use `read PATH --offset NEXT_OFFSET`
+   read in the current context. For `pending`, proceed to step 3. For missing
+   coverage use `read PATH --offset NEXT_OFFSET`
    and follow `next_offset` until it is `null`. Offsets are Unicode character
    positions, not line numbers or byte positions.
-3. Declare each target's related-file set and explain why it covers the change.
-4. Edit with `apply_patch` or a CLI command. After any approved edit attempt,
+3. Return all read results to the model and end the tool call. A subsequent
+   sampling request must finish successfully. If a tool runs before the response
+   finishes, retry in a new call. Do not loop on `check` inside the read batch.
+4. Declare each target's related-file set and explain why it covers the change.
+5. Edit with `apply_patch` or a CLI command. After any approved edit attempt,
    check each target and declare its context again before another patch. Only
    changed or incompletely read files need reading; failed/no-op edits can reuse
    unchanged reads. New user prompts require renewed declarations too.
@@ -45,6 +54,7 @@ python3 .codex/guard.py read path/to/target.py
 python3 .codex/guard.py read path/to/target.py --offset 3000
 python3 .codex/guard.py read path/to/dependency.py
 python3 .codex/guard.py read path/to/test_target.py
+# End the read batch here. Declare context in a later model response.
 python3 .codex/guard.py context path/to/target.py --related path/to/dependency.py path/to/test_target.py --reason 'Reviewed the local dependency, its caller contract, and the regression tests affected by this change.'
 ```
 
@@ -62,6 +72,7 @@ uses its own session identity to return `READ_GUARD_STATUS` in model context:
 | Status | Next action |
 | --- | --- |
 | `complete` | Reuse the prior read; `next_offset` is `null`. |
+| `pending` | All chunks are present. Return to the model and recheck in a new call. |
 | `partial` | Read from the first missing `next_offset`. |
 | `changed` | Read the changed file completely, starting at zero. |
 | `unread` | Read the file completely, starting at zero. |
@@ -90,12 +101,17 @@ credit either. A current empty text file still requires its reader receipt.
 ## Enforcement and lifecycle
 
 - `PreToolUse` checks patch paths and recognized/declared CLI edit targets.
-  Existing files
-  require full coverage of their current SHA-256 version. Declared related files
-  must also be fully read and match their declaration's versions.
+  Existing files and declared dependencies require full coverage of their
+  current SHA-256 versions and a later successful sampling request. The same
+  rule applies when declaring context and again at edit time.
 - `PostToolUse` verifies complete reader receipts against current file contents.
   Its model context is bounded to 8192 UTF-8 bytes per receipt, below the configured
   10000-token hook context limit. It never trusts a command merely because it ran.
+- `PreModelRequest` records which reads were ready when sampling started.
+  `PostModelRequest` confirms those reads only on a matching successful attempt.
+  Retries keep the original set. Failure, cancellation, compaction requests
+  and unrelated completions cannot confirm a read. Where Codex supplies tool
+  identifiers, the call that finished a read cannot spend it, even after a yield.
 - Related-file declarations are consumed transactionally before allowing an
   edit. Concurrent calls cannot spend the same declaration. Read versions are
   retained, so a failed/cancelled/no-op edit only needs a renewed declaration
@@ -106,9 +122,14 @@ credit either. A current empty text file still requires its reader receipt.
   session/transcript/agent identifiers do not share evidence when supplied by
   the runtime. Reuse does not assume old transcript text survived compaction.
 - SQLite state lives under ignored `.codex/.read-guard/`. It stores paths,
-  hashes, covered ranges, and review explanations; it does not store source text.
-- Expected failures and unexpected Python exceptions exit with code 2 to deny
-  execution. The hook command also converts interpreter/import failures to 2.
+  hashes, covered ranges, review explanations and request metadata. It never
+  stores source text. Sampling updates one row per session without rehashing files.
+- When a write lacks current read evidence or a related-file declaration,
+  `PreToolUse` returns an explicit JSON `deny` decision with exit code 0. The
+  Codex terminal displays **Read before writing** in red above the file-specific
+  reason. Only the warning uses ANSI color. The reason stays plain text.
+- Other errors, including invalid input, interpreter failures and unexpected
+  Python exceptions, still block execution with exit code 2.
 
 ## Shell policy
 
@@ -162,8 +183,10 @@ using them to edit project files.
 
 ## Limits and performance
 
-This guard establishes evidence that text was delivered, not that the model
-understood it. Related-file discovery is semantic work performed by the agent;
+The guard verifies complete reader output and supplies it as additional context.
+Model events establish ordering. They do not expose the final input or prove
+that every token survived runtime truncation or that the model understood it.
+Related-file discovery is semantic work performed by the agent. In particular,
 the hook verifies every declared file but cannot prove the declaration includes
 every relevant file. The repository instructions require that broader review.
 
