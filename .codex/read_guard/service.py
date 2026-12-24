@@ -5,8 +5,8 @@ from pathlib import Path
 
 from .files import MAX_TARGETS, ReadVersion, Snapshot, project_path
 from .patches import patch_targets
-from .protocol import (SamplingAttempt, check_receipt, context_paths, read_receipt,
-                       render_request, response_contains, status_receipt)
+from .protocol import (SamplingAttempt, WriteReviewRequired, check_receipt, context_paths,
+                       read_receipt, render_request, response_contains, status_receipt)
 from .shell import check_command
 from .state import Evidence
 
@@ -148,8 +148,8 @@ class Guard:
             for name, digest in related.items():
                 snapshot = self.require_current(name, evidence, snapshots)
                 if snapshot.digest != digest:
-                    raise ValueError(f"Related file {name} changed; reread it and "
-                                     f"declare context again for {target}")
+                    raise WriteReviewRequired(
+                        f"Related file {name} changed. Reread it and declare context again for {target}")
         evidence.consume(targets)
 
     def require_current(self, name: str, evidence: Evidence,
@@ -158,7 +158,7 @@ class Guard:
         # just versions so a large patch never holds all dependency text in RAM.
         if name not in snapshots:
             snapshots[name] = Snapshot.read(self.root, name).version()
-        evidence.require_read(snapshots[name])
+        evidence.require_read(snapshots[name], for_write=True)
         return snapshots[name]
 
 

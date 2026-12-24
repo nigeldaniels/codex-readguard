@@ -16,6 +16,22 @@ DECLARE_WRITES = (
 )
 
 
+class WriteReviewRequired(ValueError):
+    """An attempted write lacks current read or related-file evidence."""
+
+    def hook_response(self) -> dict:
+        # Codex renders ANSI in systemMessage even though hook stdout is a pipe.
+        # Keep paths and recovery instructions in the separate, plain-text reason.
+        return {
+            "systemMessage": "\x1b[31mRead before writing\x1b[0m",
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": str(self),
+            },
+        }
+
+
 @dataclass(frozen=True)
 class Request:
     action: str

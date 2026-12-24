@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from .files import ReadVersion, Snapshot
-from .protocol import PENDING_GUIDANCE, SamplingAttempt
+from .protocol import PENDING_GUIDANCE, SamplingAttempt, WriteReviewRequired
 
 
 MAX_READS = 4096
@@ -122,14 +122,16 @@ class Evidence:
             (snapshot.path, snapshot.digest, len(snapshot.text), json.dumps(ranges),
              time.time(), self.origin, self.session))
 
-    def require_read(self, snapshot: ReadVersion) -> None:
+    def require_read(self, snapshot: ReadVersion, *, for_write: bool = False) -> None:
         status, _ = self.read_progress(snapshot)
+        # Context declarations use the same evidence check without attempting a write.
+        error = WriteReviewRequired if for_write else ValueError
         if status == "pending":
-            raise ValueError(f"Read pending for {snapshot.path}. {PENDING_GUIDANCE}")
+            raise error(f"Read pending for {snapshot.path}. {PENDING_GUIDANCE}")
         if status != "complete":
-            raise ValueError(f"Read ALL of {snapshot.path} at its current version first. "
-                             "Use python3 .codex/guard.py check PATH to find the first "
-                             "missing offset, then read PATH following next_offset.")
+            raise error(f"Read ALL of {snapshot.path} at its current version first. "
+                        "Use python3 .codex/guard.py check PATH to find the first "
+                        "missing offset, then read PATH following next_offset.")
 
     def read_progress(self, snapshot: ReadVersion) -> tuple[str, int | None]:
         row = self.connection.execute(
@@ -171,9 +173,10 @@ class Evidence:
             "SELECT related FROM contexts WHERE session = ? AND path = ?",
             (self.session, target)).fetchone()
         if not row:
-            raise ValueError(f"Declare related-file context for {target} first: "
-                             "python3 .codex/guard.py context PATH --related FILE ... "
-                             "--reason 'Explain the dependencies/callers/tests/config reviewed'")
+            raise WriteReviewRequired(
+                f"Declare related-file context for {target} first: "
+                "python3 .codex/guard.py context PATH --related FILE ... "
+                "--reason 'Explain the dependencies/callers/tests/config reviewed'")
         return json.loads(row[0])
 
     def consume(self, targets: list[str]) -> None:

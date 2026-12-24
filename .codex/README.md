@@ -124,8 +124,12 @@ credit either. A current empty text file still requires its reader receipt.
 - SQLite state lives under ignored `.codex/.read-guard/`. It stores paths,
   hashes, covered ranges, review explanations and request metadata. It never
   stores source text. Sampling updates one row per session without rehashing files.
-- Expected failures and unexpected Python exceptions exit with code 2 to deny
-  execution. The hook command also converts interpreter/import failures to 2.
+- When a write lacks current read evidence or a related-file declaration,
+  `PreToolUse` returns an explicit JSON `deny` decision with exit code 0. The
+  Codex terminal displays **Read before writing** in red above the file-specific
+  reason. Only the warning uses ANSI color. The reason stays plain text.
+- Other errors, including invalid input, interpreter failures and unexpected
+  Python exceptions, still block execution with exit code 2.
 
 ## Shell policy
 
