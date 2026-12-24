@@ -26,6 +26,10 @@ class GuardCase(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
 
+    def only_database(self):
+        database, = self.guard.state_dir.glob("*/evidence.sqlite3")
+        return database
+
     def event(self, name, tool="Bash", command="pwd", **extra):
         return {"session_id": self.session, "cwd": str(self.root),
                 "hook_event_name": name, "tool_name": tool,

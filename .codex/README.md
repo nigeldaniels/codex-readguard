@@ -121,9 +121,10 @@ credit either. A current empty text file still requires its reader receipt.
   compaction clear all corresponding evidence. Session end removes it. Separate
   session/transcript/agent identifiers do not share evidence when supplied by
   the runtime. Reuse does not assume old transcript text survived compaction.
-- SQLite state lives under ignored `.codex/.read-guard/`. It stores paths,
-  hashes, covered ranges, review explanations and request metadata. It never
-  stores source text. Sampling updates one row per session without rehashing files.
+- SQLite state lives under ignored `.codex/.read-guard/`. Each
+  session, transcript and agent combination has its own database. It stores
+  paths, hashes, covered ranges, review explanations and request metadata.
+  Sampling updates one row per session without rehashing files.
 - When a write lacks current read evidence or a related-file declaration,
   `PreToolUse` returns an explicit JSON `deny` decision with exit code 0. The
   Codex terminal displays **Read before writing** in red above the file-specific
@@ -211,11 +212,11 @@ hashing. Hashing costs O(file size) per read, cache check, or edit check; shared
 dependencies are hashed once per patch. Limits are 64
 patch paths, 32 related files per target, and 4096 read/context entries per
 session. No whole-repository scan occurs on tool calls. SQLite transactions
-serialize evidence updates with a two-second busy timeout; hooks have a ten-second
-deadline. Entries older than seven days are pruned during new prompts and
-lifecycle resets; expired reads must be repeated even for unchanged files.
-SQLite reuses freed pages; the ignored state directory can be removed while
-Codex sessions are stopped if disk compaction is ever needed.
+serialize evidence updates within one database with a two-second busy timeout.
+New prompts and lifecycle resets prune evidence older than seven days. Each
+session start also removes databases idle for seven days, skipping databases
+with an open hook. After upgrading from the shared cache, establish fresh reads
+in the new database.
 
 ## Tests and ownership
 
@@ -227,6 +228,6 @@ python3 -m unittest discover -s .codex/tests -t .codex -v
 defines the CLI/receipt boundary; `files.py` validates and snapshots files;
 `patches.py` extracts patch paths; `shell_syntax.py` separates command structure
 and heredoc bodies; `shell.py`, `shell_edits.py`, and
-`python_edits.py` recognize CLI edit targets; `state.py` owns transactional
-evidence. Tests run in temporary directories and do not
-touch application files or services.
+`python_edits.py` recognize CLI edit targets. `state.py` owns transactional
+evidence and `session_storage.py` owns database lifetimes. Tests use temporary
+directories and synthetic hook events.

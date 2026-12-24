@@ -132,12 +132,15 @@ Without that response, use a normal full read and report missing enforcement.
 
 ## Cache and lifecycle
 
-Read evidence is scoped to the session, transcript, and agent identifiers supplied
-by Codex. Ordinary prompts and failed/no-op edits preserve unchanged reads.
+Each combination of session, transcript, and agent identifiers supplied by
+Codex gets a separate SQLite database. Ordinary prompts and failed/no-op edits
+preserve unchanged reads.
 New prompts and approved edit attempts require a renewed related-file declaration.
 Changed contents require a fresh full read. Session starts, resumes, clears,
 forks, and compaction reset evidence; session end removes it. Evidence older than
-seven days is pruned at prompt/lifecycle boundaries.
+seven days is pruned at prompt and lifecycle boundaries. Session starts
+remove idle databases after seven days. Upgrading from the previous shared
+database requires fresh reads.
 
 Content hashes, not timestamps, establish freshness. Checking still reads files
 from disk; caching saves repeated source output and model context. A check does

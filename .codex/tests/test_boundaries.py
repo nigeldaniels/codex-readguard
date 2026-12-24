@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -105,9 +106,9 @@ class BoundaryTests(GuardCase):
         for response in ("exact receipt", {"output": "exact receipt"},
                          {"content": [{"type": "text", "text": "exact receipt"}]}):
             self.assertTrue(response_contains(response, "exact receipt"))
-        self.guard.state_path.parent.mkdir(parents=True)
-        self.guard.state_path.write_bytes(b"corrupt sqlite database")
-        with self.assertRaises(Exception):
+        self.guard.handle(self.event("SessionStart"))
+        self.only_database().write_bytes(b"corrupt sqlite database")
+        with self.assertRaises(sqlite3.DatabaseError):
             self.patch()
 
     def test_hook_entrypoint_denies_invalid_events_instead_of_crashing_open(self):

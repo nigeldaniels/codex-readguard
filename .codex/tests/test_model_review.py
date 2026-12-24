@@ -147,7 +147,7 @@ class ModelReviewTests(GuardCase):
         # Simulate upgrading the previous schema with a complete legacy read.
         self.write("source.py", "x" * 4000)
         self.read_all("source.py")
-        with sqlite3.connect(self.guard.state_path) as db:
+        with sqlite3.connect(self.only_database()) as db:
             db.execute("ALTER TABLE reads RENAME TO original")
             db.execute("CREATE TABLE reads (session TEXT, path TEXT, digest TEXT, total INTEGER, "
                        "ranges TEXT, updated REAL, PRIMARY KEY(session, path))")

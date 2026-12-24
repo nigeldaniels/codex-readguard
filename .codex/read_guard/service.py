@@ -7,6 +7,7 @@ from .files import MAX_TARGETS, ReadVersion, Snapshot, project_path
 from .patches import patch_targets
 from .protocol import (SamplingAttempt, WriteReviewRequired, check_receipt, context_paths,
                        read_receipt, render_request, response_contains, status_receipt)
+from .session_storage import prune_idle_databases, session_database
 from .shell import check_command
 from .state import Evidence
 
@@ -32,9 +33,9 @@ GUIDANCE = (
 
 
 class Guard:
-    def __init__(self, root: Path, state_path: Path | None = None):
+    def __init__(self, root: Path, state_dir: Path | None = None):
         self.root = root.resolve()
-        self.state_path = state_path or self.root / ".codex/.read-guard/evidence.sqlite3"
+        self.state_dir = state_dir or self.root / ".codex/.read-guard"
 
     def handle(self, event: dict) -> dict:
         if not isinstance(event, dict):
@@ -50,7 +51,12 @@ class Guard:
             event.get("agent_id") or "")).encode()).hexdigest()
         # Nested tools in one code-mode call share a parent, even across yields.
         origin = event.get("parent_tool_use_id") or event.get("tool_use_id")
-        with Evidence(self.state_path, identity, origin) as evidence:
+        if name == "SessionStart":
+            prune_idle_databases(self.state_dir)
+        with (
+            session_database(self.state_dir, identity) as path,
+            Evidence(path, identity, origin) as evidence,
+        ):
             if name in {"SessionStart", "SessionEnd"}:
                 evidence.reset()
                 return {} if name == "SessionEnd" else context_message(name, GUIDANCE)

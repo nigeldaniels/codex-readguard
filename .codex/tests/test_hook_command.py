@@ -3,8 +3,10 @@
 import json
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 
 from .support import GuardCase
 from .test_boundaries import ENTRYPOINT
@@ -90,6 +92,14 @@ class HookCommandTests(GuardCase):
         result = self.run_hook(self.event("SessionStart", source="compact"))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.check_via_hook("source.py")["status"], "unread")
+
+    def test_other_session_runs_while_sqlite_writer_is_held(self):
+        self.prepare()
+        with closing(sqlite3.connect(self.only_database())) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            result = self.run_hook(self.event("UserPromptSubmit", session_id="other-session"))
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.patch()
 
     def test_end_to_end_deny_read_review_allow_then_deny_reuse(self):
         patch = "*** Begin Patch\n*** Delete File: source.py\n*** End Patch"

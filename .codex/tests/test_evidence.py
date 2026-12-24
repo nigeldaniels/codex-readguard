@@ -2,8 +2,12 @@
 
 import concurrent.futures
 import json
+import os
+import time
 
 from read_guard.protocol import Request
+from read_guard.session_storage import session_database
+from read_guard.state import RETENTION_SECONDS
 from .support import GuardCase
 
 
@@ -124,6 +128,20 @@ class EvidenceTests(GuardCase):
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             outcomes = list(pool.map(lambda _: attempt(), range(2)))
         self.assertEqual(sorted(outcomes), [False, True])
+
+    def test_session_start_prunes_idle_caches_but_preserves_open_databases(self):
+        self.prepare()
+        current = self.only_database()
+        old = time.time() - RETENTION_SECONDS - 60
+        with session_database(self.guard.state_dir, current.parent.name):
+            os.utime(current.parent, (old, old))
+            self.guard.handle(self.event("SessionStart", session_id="another"))
+            self.assertTrue(current.is_file())
+        self.guard.handle(self.event("SessionStart", session_id="another"))
+        self.assertFalse(current.parent.exists())
+        self.assertEqual(len(list(self.guard.state_dir.glob("*/evidence.sqlite3"))), 1)
+        with self.assertRaisesRegex(ValueError, "Read ALL"):
+            self.patch()
 
     def test_plain_cat_is_inspection_but_does_not_establish_read_evidence(self):
         self.guard.handle(self.event("PostToolUse", command="cat source.py",
