@@ -1,6 +1,7 @@
 """Explicit CLI receipts, independently checked against hook tool output."""
 
 import argparse
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -59,6 +60,31 @@ class Request:
         return cls("run", writes=tuple(args.writes), command=command)
 
 
+@dataclass(frozen=True)
+class SamplingAttempt:
+    """Only a matching pair of native sampling events can confirm a read."""
+
+    request: str
+    number: int
+
+    @classmethod
+    def parse(cls, event: dict) -> "SamplingAttempt":
+        fields = [event.get(key) for key in ("thread_id", "turn_id", "request_id")]
+        number = event.get("attempt_number")
+        if not all(isinstance(field, str) and field.strip() for field in fields):
+            raise ValueError("Sampling event needs thread_id, turn_id and request_id")
+        if type(number) is not int or not 1 <= number <= 0xFFFFFFFF:
+            raise ValueError("Invalid sampling attempt_number")
+        # Use a fixed-size key independent of provider IDs and prompt contents.
+        return cls(hashlib.sha256(json.dumps(fields).encode()).hexdigest(), number)
+
+
+PENDING_GUIDANCE = (
+    "Return the reads to the model and retry in a new tool call after a successful "
+    "model request. If still pending, check PreModelRequest and PostModelRequest in /hooks."
+)
+
+
 def render_request(root: Path, request: Request) -> str:
     if request.action == "check":
         return check_receipt(Snapshot.read(root, request.path).version())
@@ -80,9 +106,12 @@ def check_receipt(snapshot: ReadVersion) -> str:
 
 
 def status_receipt(snapshot: ReadVersion, status: str, offset: int | None) -> str:
-    instruction = ("Already read completely at this version; no reread needed."
-                   if status == "complete" else
-                   "Read this path starting at next_offset, then follow each read receipt.")
+    if status == "complete":
+        instruction = "Already read completely at this version. No reread needed."
+    elif status == "pending":
+        instruction = PENDING_GUIDANCE
+    else:
+        instruction = "Read this path starting at next_offset, then follow each read receipt."
     return bounded_receipt("READ_GUARD_STATUS " + json.dumps({
         "path": snapshot.path, "sha256": snapshot.digest, "status": status,
         "next_offset": offset

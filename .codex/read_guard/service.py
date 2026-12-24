@@ -5,8 +5,8 @@ from pathlib import Path
 
 from .files import MAX_TARGETS, ReadVersion, Snapshot, project_path
 from .patches import patch_targets
-from .protocol import (check_receipt, context_paths, read_receipt, render_request,
-                       response_contains, status_receipt)
+from .protocol import (SamplingAttempt, check_receipt, context_paths, read_receipt,
+                       render_request, response_contains, status_receipt)
 from .shell import check_command
 from .state import Evidence
 
@@ -14,11 +14,13 @@ from .state import Evidence
 GUIDANCE = (
     "Read-before-edit is enabled. Before repeating a read, use python3 .codex/guard.py "
     "check PATH. Only a hook READ_GUARD_STATUS with status complete permits reuse. "
-    "Otherwise read every target and all related files completely using python3 "
+    "For pending reads, end the tool call and check again after model sampling. "
+    "For missing coverage, read targets and related files completely using python3 "
     ".codex/guard.py read PATH --offset NEXT_OFFSET; follow next_offset until null. "
     "If no hook status arrives, start reading at offset 0. "
     "Use one standalone exec_command per read, max_output_tokens >= 10000, and show "
-    "the complete result to the model. Then declare each target with python3 "
+    "the complete result to the model. End the read batch. A later model request "
+    "must complete before context or edits. Then declare each target with python3 "
     ".codex/guard.py context PATH --related FILE ... --reason 'Explain callers, "
     "dependencies, tests and configuration reviewed'. Normal Git and CLI commands "
     "are allowed. Patches and recognized CLI edits require the same read evidence. "
@@ -46,13 +48,23 @@ class Guard:
         identity = hashlib.sha256((session + "\0" + str(
             event.get("transcript_path") or "") + "\0" + str(
             event.get("agent_id") or "")).encode()).hexdigest()
-        with Evidence(self.state_path, identity) as evidence:
+        # Nested tools in one code-mode call share a parent, even across yields.
+        origin = event.get("parent_tool_use_id") or event.get("tool_use_id")
+        with Evidence(self.state_path, identity, origin) as evidence:
             if name in {"SessionStart", "SessionEnd"}:
                 evidence.reset()
                 return {} if name == "SessionEnd" else context_message(name, GUIDANCE)
             if name == "UserPromptSubmit":
                 evidence.begin_prompt()
                 return context_message(name, GUIDANCE)
+            if name in {"PreModelRequest", "PostModelRequest"}:
+                if event.get("kind") == "sampling":
+                    attempt = SamplingAttempt.parse(event)
+                    if name == "PreModelRequest":
+                        evidence.start_request(attempt)
+                    else:
+                        evidence.finish_request(attempt, event.get("status") == "completed")
+                return {}
             if name not in {"PreToolUse", "PostToolUse"}:
                 raise ValueError(f"Unsupported hook event: {name}")
             return self.tool_event(event, evidence)

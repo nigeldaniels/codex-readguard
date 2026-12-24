@@ -81,6 +81,9 @@ class ReadCacheTests(GuardCase):
         status = self.check()
         self.assertEqual((status["status"], status["next_offset"]), ("partial", 3000))
         self.call(Request("read", "source.py", status["next_offset"]))
+        status = self.check()
+        self.assertEqual((status["status"], status["next_offset"]), ("pending", None))
+        self.sample()
         self.assertEqual(self.check()["status"], "complete")
         self.assertIsNone(self.check()["next_offset"])
 

@@ -10,6 +10,7 @@ It helps prevent speculative changes based on filenames, snippets, or stale code
 ## What it does
 
 - Checks patches and recognized CLI edits against verified full-file reads.
+- Requires a successful model request after the last missing chunk arrives.
 - Requires a related-file review covering dependencies, callers, tests, and config.
 - Reuses complete reads when the file's SHA-256 hash has not changed.
 - Resumes partial reads at their first missing section.
@@ -17,17 +18,19 @@ It helps prevent speculative changes based on filenames, snippets, or stale code
 - Supports explicit write declarations for scripts and other opaque CLI edits.
 - Stores session evidence locally, without storing source contents in its database.
 
-This is a workflow guardrail. It verifies that text was delivered to the model;
-it cannot prove understanding or discover every relevant dependency automatically.
+Readguard verifies the reader output, forwards the text as model context, and
+checks the order of hook events. Hooks cannot inspect the final model input,
+prove understanding, or discover every relevant dependency automatically.
 
 ## Requirements
 
 - Linux, Git, and Python 3.10 or newer; no pip dependencies.
-- A local Codex client that supports project command hooks and native hook trust.
+- A local Codex client with native hook trust and synchronous `PreModelRequest`
+  and `PostModelRequest` command hooks in addition to tool and session hooks.
 - A trusted Git repository where you want Readguard installed.
 
-The original integration was checked with Codex CLI 0.169.0. Hook APIs and tool
-coverage can change; review the [Codex hook documentation](https://learn.chatgpt.com/docs/hooks).
+The model events follow the Codex CLI 0.180.0 hook format. See the
+[Codex hook documentation](https://learn.chatgpt.com/docs/hooks).
 Windows is unsupported. macOS has not been validated.
 
 ## Install
@@ -52,7 +55,7 @@ Then:
 
 1. Merge [examples/AGENTS.md](examples/AGENTS.md) into your project's `AGENTS.md`,
    preserving its existing instructions. The installer does not change it.
-2. Open your project in Codex and review/trust the five hooks using `/hooks`.
+2. Open your project in Codex and review and trust all seven hooks using `/hooks`.
    The desktop interface exposes **Settings > Hooks** or **Review hooks**.
 3. Start a new session if an existing conversation has not loaded the hooks.
 4. Keep `.codex/.read-guard/` ignored; it contains local session evidence.
@@ -73,7 +76,9 @@ existing setup, review and merge the changes manually:
 - Merge the usage documentation and ignore patterns into the corresponding files.
 - Include the MIT license with installed code (the installer places a copy at
   `.codex/read_guard/LICENSE`).
-- Revisit `/hooks` whenever hook definitions change.
+- Revisit `/hooks` whenever hook definitions change. Trust both model hooks and
+  start a new session. Without either event, new reads stay pending and the
+  active pre-tool hook will block edits. Older cache entries require a fresh read.
 
 Commit the installed files and merged instructions with your project so teammates
 can review them. Each teammate must trust the hooks in their own Codex client.
@@ -91,6 +96,7 @@ python3 .codex/guard.py check src/example.py
 | Hook status | What to do |
 | --- | --- |
 | `complete` | Reuse the complete read of this unchanged file. |
+| `pending` | End the read batch and let the model respond. Check again in a new call. |
 | `partial` | Read from the returned `next_offset`. |
 | `changed` or `unread` | Start reading at offset zero. |
 
@@ -101,7 +107,12 @@ python3 .codex/guard.py read src/example.py --offset 0
 ```
 
 Follow every returned `next_offset` until it is `null`. Read all relevant files
-the same way, then declare the review for each file that will change:
+the same way. Return the complete output to the model and **end the tool call**.
+A new sampling request must start and finish successfully before the reads can
+be used. One request can cover multiple files. If an early tool call is denied
+while the response is streaming, retry in a new call after it finishes.
+
+Once the reads are complete, declare the review for each file that will change.
 
 ```sh
 python3 .codex/guard.py context src/example.py --related src/dependency.py tests/test_example.py --reason 'Reviewed the dependency contract and tests covering the requested behavior.'

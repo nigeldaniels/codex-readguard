@@ -40,6 +40,14 @@ class HookCommandTests(GuardCase):
         self.assertEqual(after.returncode, 0, after.stderr)
         self.assertIn(output.stdout, json.loads(after.stdout)["hookSpecificOutput"]["additionalContext"])
 
+    def sample_via_hooks(self):
+        for event in self.model_events():
+            config = self.config["hooks"][event["hook_event_name"]][0]["hooks"][0]
+            self.assertFalse(config.get("async", False))
+            result = self.run_hook(event)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), {})
+
     def check_via_hook(self, name):
         command = f"python3 .codex/guard.py check {name}"
         before = self.run_hook(self.event("PreToolUse", command=command))
@@ -58,12 +66,15 @@ class HookCommandTests(GuardCase):
     def test_native_command_check_reuses_reads_until_content_or_context_changes(self):
         self.assertEqual(self.check_via_hook("source.py")["status"], "unread")
         self.read_via_hook("source.py")
+        self.assertEqual(self.check_via_hook("source.py")["status"], "pending")
+        self.sample_via_hooks()
         result = self.run_hook(self.event("UserPromptSubmit"))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.check_via_hook("source.py")["status"], "complete")
         self.write("source.py", "different contents\n")
         self.assertEqual(self.check_via_hook("source.py")["status"], "changed")
         self.read_via_hook("source.py")
+        self.sample_via_hooks()
         self.assertEqual(self.check_via_hook("source.py")["status"], "complete")
         result = self.run_hook(self.event("SessionStart", source="compact"))
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -80,6 +91,11 @@ class HookCommandTests(GuardCase):
         self.read_via_hook("dependency.py")
         command = ("python3 .codex/guard.py context source.py --related dependency.py "
                    "--reason 'Reviewed the imported dependency and its contract.'")
+        denied = self.run_hook(self.event("PreToolUse", command=command))
+        self.assertEqual(denied.returncode, 2)
+        self.assertIn("Read pending", denied.stderr)
+        self.assertEqual(self.run_hook(event).returncode, 2)
+        self.sample_via_hooks()
         before = self.run_hook(self.event("PreToolUse", command=command))
         self.assertEqual(before.returncode, 0, before.stderr)
         output = subprocess.run(command, shell=True, cwd=self.root, text=True,
