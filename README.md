@@ -24,7 +24,8 @@ prove understanding, or discover every relevant dependency automatically.
 
 ## Requirements
 
-- Linux, Git, and Python 3.10 or newer; no pip dependencies.
+- Linux, Git, and Python 3.10 or newer. The hooks and installer use the Python
+  standard library.
 - A local Codex client with native hook trust and synchronous `PreModelRequest`
   and `PostModelRequest` command hooks in addition to tool and session hooks.
 - A trusted Git repository where you want Readguard installed.
@@ -164,13 +165,15 @@ operating instructions.
 ## Development
 
 ```sh
-python3 -m unittest discover -s .codex/tests -t .codex -v
-python3 -m unittest discover -s tests -v
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-test.txt
+.venv/bin/python -m pytest
 ```
 
 Tests use temporary repositories and synthetic hook events. They include the
 actual configured hook command, but do not start an LLM or prove that a particular
-Codex conversation has hooks active. GitHub Actions runs both suites on Linux.
+Codex conversation has hooks active. Both the hook and installer suites run
+with pytest locally and in GitHub Actions.
 
 `guard.py` dispatches CLI and hook requests. `service.py` coordinates command/path
 recognition, file snapshots, and transactional SQLite evidence. `protocol.py`

@@ -220,8 +220,11 @@ in the new database.
 
 ## Tests and ownership
 
+From a ReadGuard source checkout, install the test requirements and run the
+hook suite with pytest.
+
 ```sh
-python3 -m unittest discover -s .codex/tests -t .codex -v
+python3 -m pytest .codex/tests
 ```
 
 `guard.py` is the entrypoint. `service.py` orchestrates events; `protocol.py`
